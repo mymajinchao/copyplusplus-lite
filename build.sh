@@ -13,7 +13,7 @@ if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
     x86_64-w64-mingw32-gcc -O2 -s -static -mwindows \
         -finput-charset=UTF-8 -fwide-exec-charset=UTF-16LE \
         -Wall -Wextra \
-        main.c app_res.o -o "$OUT" -lshell32 -ladvapi32
+        main.c app_res.o -o "$OUT" -lshell32 -ladvapi32 -lgdi32 -luser32 -lcomctl32
 else
     ZIG="$(ls -d tools/zig-*/zig 2>/dev/null | head -1)"
     if [ -z "$ZIG" ]; then
@@ -24,7 +24,7 @@ else
     "$ZIG" rc /fo app_res.res app.rc
     "$ZIG" cc -target x86_64-windows-gnu -O2 -s -Wl,--subsystem,windows \
         -Wall -Wextra \
-        main.c app_res.res -o "$OUT" -lshell32 -ladvapi32
+        main.c app_res.res -o "$OUT" -lshell32 -ladvapi32 -lgdi32 -luser32 -lcomctl32
 fi
 echo "built: $OUT ($(stat -c%s "$OUT") bytes)"
 file "$OUT"
