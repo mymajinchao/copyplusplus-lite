@@ -1,4 +1,4 @@
-/* Copy++ 轻量版 1.3.2 - Ctrl+C+C 清理纯文本 + Win+V 剪贴板历史.
+/* Copy++ 轻量版 1.3.3 - Ctrl+C+C 清理纯文本 + Win+V 剪贴板历史.
    简约大气, 照系统 Win+V: 浅灰白底, 白卡片, 同一列表
    最近在上, 已固定在下, 实心图钉区分. Text only, native C+Win32. */
 #define WIN32_LEAN_AND_MEAN
@@ -21,6 +21,8 @@
 #define TIMER_CLEAN  1
 #define TIMER_ANIM   2
 #define TIMER_HOOK   3
+#define TIMER_WATCH  4
+#define POPUP_GUARD_MS 250
 #define DOUBLE_MS    900
 #define ID_TRAY      1
 #define ID_HOTKEY    1
@@ -64,6 +66,7 @@ static UINT g_fmt_exclude = 0, g_fmt_caninclude = 0, g_fmt_ignore = 0;
 static HFONT g_font, g_font_small, g_font_title, g_font_icon;
 static int g_hover = -1;
 static int g_popup_x = 0, g_popup_y = 0, g_fading_out = 0;
+static int g_popup_had_focus = 0;
 static ULONGLONG g_anim_start = 0;
 static int g_anim_dur = 0, g_anim_from_a = 255, g_anim_to_a = 255, g_anim_from_dy = 0;
 static double g_hover_t = 0;
@@ -537,6 +540,15 @@ static void set_alpha(int a) {
     if (a < 0) a = 0; if (a > 255) a = 255;
     SetLayeredWindowAttributes(g_hwnd, 0, (BYTE)a, LWA_ALPHA);
 }
+static LRESULT CALLBACK mouse_proc(int code, WPARAM wp, LPARAM lp);
+/* Windows can silently drop a low-level hook (timeout); reinstalling is
+   cheap, so refresh the mouse hook on every show and on the hook timer.
+   Without it, click-outside-to-close stops working while the popup,
+   if it never became the foreground window, gets no WM_ACTIVATE either. */
+static void reinstall_mouse_hook(void) {
+    if (g_mouse_hook) UnhookWindowsHookEx(g_mouse_hook);
+    g_mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, mouse_proc, g_inst, 0);
+}
 static void hide_popup(void) {
     if (!IsWindowVisible(g_hwnd) || g_fading_out) return;
     if (!g_anim_enabled) { hide_popup_now(); return; }
@@ -546,8 +558,34 @@ static void hide_popup(void) {
     anim_timer_start();
 }
 static void hide_popup_now(void) {
-    g_fading_out = 0; g_anim_dur = 0;
+    g_fading_out = 0; g_anim_dur = 0; g_popup_had_focus = 0;
+    KillTimer(g_hwnd, TIMER_WATCH);
     ShowWindow(g_hwnd, SW_HIDE); set_alpha(255);
+}
+/* Watchdog while the popup is up: close on focus loss even if the
+   deactivate message was missed, and close on an outside mouse press
+   even if the mouse hook was dropped or the popup never got focus
+   (then no WM_ACTIVATE transition ever fires). The guard period after
+   showing prevents the opening click / activation race from flashing
+   it shut; after that, an outside press always closes, no paste. */
+static void popup_watch_tick(void) {
+    if (!IsWindowVisible(g_hwnd) || g_fading_out) {
+        KillTimer(g_hwnd, TIMER_WATCH); return;
+    }
+    if (GetTickCount64() - g_popup_shown_at < 350) return;
+    HWND fg = GetForegroundWindow();
+    if (fg == g_hwnd || (fg && (IsChild(g_hwnd, fg) ||
+                                GetWindow(fg, GW_OWNER) == g_hwnd))) {
+        g_popup_had_focus = 1; return;
+    }
+    if (g_popup_had_focus) { hide_popup_now(); return; }
+    if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) ||
+        (GetAsyncKeyState(VK_RBUTTON) & 0x8000) ||
+        (GetAsyncKeyState(VK_MBUTTON) & 0x8000)) {
+        POINT pt; RECT rc;
+        GetCursorPos(&pt); GetWindowRect(g_hwnd, &rc);
+        if (!PtInRect(&rc, pt)) hide_popup_now();
+    }
 }
 static void anim_tick(void) {
     ULONGLONG now = GetTickCount64(); int busy = 0;
@@ -616,6 +654,9 @@ static void show_popup(void) {
         if (attached) AttachThreadInput(my_tid, fg_tid, FALSE);
     }
     SetFocus(g_search);
+    g_popup_had_focus = (GetForegroundWindow() == g_hwnd);
+    reinstall_mouse_hook();
+    SetTimer(g_hwnd, TIMER_WATCH, 100, NULL);
 }
 
 /* ---------- drawing: minimal, like system Win+V ---------- */
@@ -838,11 +879,12 @@ static LRESULT CALLBACK kb_proc(int code, WPARAM wp, LPARAM lp) {
 
 static LRESULT CALLBACK mouse_proc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && IsWindowVisible(g_hwnd) &&
-        (wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN)) {
+        (wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN ||
+         wp == WM_MBUTTONDOWN || wp == WM_XBUTTONDOWN)) {
         MSLLHOOKSTRUCT *ms = (MSLLHOOKSTRUCT *)lp;
         RECT rc; GetWindowRect(g_hwnd, &rc);
         if (!PtInRect(&rc, ms->pt) &&
-            GetTickCount64() - g_popup_shown_at >= 700)
+            GetTickCount64() - g_popup_shown_at >= POPUP_GUARD_MS)
             PostMessageW(g_hwnd, WM_CLOSEPOPUP, 0, 0);
     }
     return CallNextHookEx(g_mouse_hook, code, wp, lp);
@@ -857,9 +899,11 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (do_clean() || ++g_clean_tries >= 12) KillTimer(hwnd, TIMER_CLEAN);
             else SetTimer(hwnd, TIMER_CLEAN, 100, NULL);
         } else if (wp == TIMER_ANIM) anim_tick();
+        else if (wp == TIMER_WATCH) popup_watch_tick();
         else if (wp == TIMER_HOOK) {
             if (g_hook) UnhookWindowsHookEx(g_hook);
             g_hook = SetWindowsHookExW(WH_KEYBOARD_LL, kb_proc, g_inst, 0);
+            reinstall_mouse_hook();
             g_c_down = 0; g_ctrl_down = 0; g_win_down = 0;
         }
         return 0;
@@ -872,7 +916,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SendInput(2, in, sizeof(INPUT));
         show_popup(); return 0;
     }
-    case WM_CLOSEPOPUP: hide_popup(); return 0;
+    case WM_CLOSEPOPUP: hide_popup_now(); return 0;
     case WM_TRAYICON:
         if (lp == WM_RBUTTONUP) show_menu();
         else if (lp == WM_LBUTTONUP) {
@@ -882,12 +926,20 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_ACTIVATE:
-        if (LOWORD(wp) == WA_INACTIVE && IsWindowVisible(hwnd)) {
+        if (LOWORD(wp) != WA_INACTIVE) g_popup_had_focus = 1;
+        else if (IsWindowVisible(hwnd)) {
             HWND other = (HWND)lp;
-            if (GetTickCount64() - g_popup_shown_at < 700) return 0;
-            if (other && (other == hwnd || IsChild(hwnd, other))) return 0;
-            hide_popup();
+            if (GetTickCount64() - g_popup_shown_at < POPUP_GUARD_MS)
+                return 0;
+            if (other && (other == hwnd || IsChild(hwnd, other) ||
+                          GetWindow(other, GW_OWNER) == hwnd)) return 0;
+            hide_popup_now();
         }
+        return 0;
+    case WM_ACTIVATEAPP:
+        if (!wp && IsWindowVisible(hwnd) &&
+            GetTickCount64() - g_popup_shown_at >= POPUP_GUARD_MS)
+            hide_popup_now();
         return 0;
     case WM_PAINT: paint_panel(hwnd); return 0;
     case WM_ERASEBKGND: return 1;
@@ -985,7 +1037,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case IDM_ABOUT:
             MessageBoxW(hwnd,
-                L"Copy++轻量版 1.3.2\n\n连按两次 Ctrl+C 清理格式只留纯文字。\n"
+                L"Copy++轻量版 1.3.3\n\n连按两次 Ctrl+C 清理格式只留纯文字。\n"
                 L"按 Win+V（或 Ctrl+Shift+V）打开，点一条就粘贴回去。\n"
                 L"最近在上、已固定在下方，同一个列表，实心图钉是已固定。\n"
                 L"点图钉固定/取消，×删除，右上角可清空未固定。点窗口外面关闭不粘贴。\n"
