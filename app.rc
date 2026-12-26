@@ -2,8 +2,8 @@
 
 #include <windows.h>
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 2.0.7,0
- PRODUCTVERSION 2.0.7,0
+ FILEVERSION 2.0.9,0
+ PRODUCTVERSION 2.0.9,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -16,8 +16,8 @@ BEGIN
         BEGIN
             VALUE "FileDescription", "PurePaste - Ctrl+C+C clipboard text cleaner"
             VALUE "ProductName", "PurePaste"
-            VALUE "FileVersion", "2.0.7.0"
-            VALUE "OriginalFilename", "PurePaste-2.0.7.exe"
+            VALUE "FileVersion", "2.0.9.0"
+            VALUE "OriginalFilename", "PurePaste-2.0.9.exe"
         END
     END
     BLOCK "VarFileInfo"
