@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Cross-compile Copy++ Lite for Windows x64 (single exe, static, stripped).
+# Cross-compile PurePaste for Windows x64 (single exe, static, stripped).
 # Uses mingw-w64 if available, otherwise the bundled Zig toolchain
 # (zig cc -target x86_64-windows-gnu) under tools/.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-OUT="${1:-CopyPlusPlusLite.exe}"
+OUT="${1:-PurePaste-1.3.3.exe}"
 python3 make_icon.py
 
 if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then

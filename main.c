@@ -1,4 +1,4 @@
-/* Copy++ 轻量版 1.3.3 - Ctrl+C+C 清理纯文本 + Win+V 剪贴板历史.
+/* PurePaste 2.0.7 - Ctrl+C+C 清理纯文本 + Win+V 剪贴板历史.
    简约大气, 照系统 Win+V: 浅灰白底, 白卡片, 同一列表
    最近在上, 已固定在下, 实心图钉区分. Text only, native C+Win32. */
 #define WIN32_LEAN_AND_MEAN
@@ -44,7 +44,7 @@
 #define PANEL_BG RGB(250,250,251)
 #define CARD_BG RGB(255,255,255)
 #define CARD_BORDER RGB(227,229,233)
-#define ACCENT RGB(0,95,184)
+#define ACCENT RGB(28,28,30)
 #define INK RGB(28,28,30)
 #define INK2 RGB(110,114,120)
 
@@ -380,7 +380,7 @@ static int do_clean(void) {
     }
     free(cleaned);
     if (done && g_notify)
-        tray_tip(L"Copy++轻量版", L"已清除所有格式，只保留纯文字，粘贴即可");
+        tray_tip(L"PurePaste", L"已清除所有格式，只保留纯文字，粘贴即可");
     return done;
 }
 
@@ -505,7 +505,7 @@ static void paste_item(int idx) {
     hide_popup_now();
     if (!text) return;
     if (!set_clipboard_text(text)) {
-        tray_tip(L"Copy++轻量版", L"复制失败，请再试一次");
+        tray_tip(L"PurePaste", L"复制失败，请再试一次");
         free(text); return;
     }
     free(text);
@@ -531,7 +531,7 @@ static void paste_item(int idx) {
     in[3].ki.dwFlags = KEYEVENTF_KEYUP;
     UINT sent = SendInput(4, in, sizeof(INPUT));
     if (!fg_ok || sent != 4 || GetForegroundWindow() != target)
-        tray_tip(L"Copy++轻量版", L"已复制到剪贴板，请手动按 Ctrl+V 粘贴");
+        tray_tip(L"PurePaste", L"已复制到剪贴板，请手动按 Ctrl+V 粘贴");
 }
 
 /* ---------- popup: fade only, no slide ---------- */
@@ -553,7 +553,7 @@ static void hide_popup(void) {
     if (!IsWindowVisible(g_hwnd) || g_fading_out) return;
     if (!g_anim_enabled) { hide_popup_now(); return; }
     g_fading_out = 1;
-    g_anim_start = GetTickCount64(); g_anim_dur = 80;
+    g_anim_start = GetTickCount64(); g_anim_dur = 120;
     g_anim_from_a = 255; g_anim_to_a = 0;
     anim_timer_start();
 }
@@ -599,10 +599,14 @@ static void anim_tick(void) {
         } else {
             busy = 1;
             set_alpha((int)(g_anim_from_a + (g_anim_to_a - g_anim_from_a) * ease_out(t)));
+            if (!g_fading_out) { RECT wr; GetWindowRect(g_hwnd, &wr);
+                SetWindowPos(g_hwnd, NULL, wr.left,
+                    g_popup_y + (int)(6 * (1 - ease_out(t))), 0, 0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
         }
     }
     if (g_hover_t < 1) {
-        g_hover_t = (now - g_hover_start) / 80.0;
+        g_hover_t = (now - g_hover_start) / 120.0;
         if (g_hover_t > 1) g_hover_t = 1; else busy = 1;
         RECT rc;
         if (g_hover >= 0 && SendMessageW(g_list, LB_GETITEMRECT, g_hover,
@@ -635,9 +639,9 @@ static void show_popup(void) {
     g_popup_shown_at = GetTickCount64();
     g_popup_x = x; g_popup_y = y; g_hover = -1; g_hover_t = 0;
     set_alpha(0);
-    SetWindowPos(g_hwnd, HWND_TOPMOST, x, y, W, H, SWP_SHOWWINDOW);
+    SetWindowPos(g_hwnd, HWND_TOPMOST, x, y + (g_anim_enabled ? 6 : 0), W, H, SWP_SHOWWINDOW);
     g_anim_start = GetTickCount64();
-    g_anim_dur = g_anim_enabled ? 100 : 0;
+    g_anim_dur = g_anim_enabled ? 180 : 0;
     if (!g_anim_enabled) set_alpha(255);
     g_anim_from_a = 0; g_anim_to_a = 255;
     anim_timer_start();
@@ -668,19 +672,15 @@ static void round_rect(HDC dc, RECT rc, int rad, COLORREF fill, COLORREF border)
     SelectObject(dc, ob); SelectObject(dc, op);
     DeleteObject(br); DeleteObject(pen);
 }
-/* minimal 16px pin: hollow light-grey / solid charcoal */
+/* Lucide-style line icons via Segoe MDL2 Assets glyphs */
+static void draw_glyph(HDC dc, int cx, int cy, wchar_t glyph, COLORREF col) {
+    SelectObject(dc, g_font_icon); SetTextColor(dc, col); SetBkMode(dc, TRANSPARENT);
+    RECT r = {cx - 12, cy - 12, cx + 12, cy + 12};
+    DrawTextW(dc, &glyph, 1, &r, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+}
 static void draw_pin_icon(HDC dc, int cx, int cy, int filled) {
-    COLORREF col = filled ? RGB(52,54,58) : RGB(178,182,188);
-    HPEN pen = CreatePen(PS_SOLID, 1, col);
-    HBRUSH br = filled ? CreateSolidBrush(col)
-                       : (HBRUSH)GetStockObject(NULL_BRUSH);
-    HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, br);
-    POINT head[4] = {{cx-4,cy-6},{cx+4,cy-6},{cx+2,cy+1},{cx-2,cy+1}};
-    Polygon(dc, head, 4);
-    MoveToEx(dc, cx-5, cy+2, NULL); LineTo(dc, cx+5, cy+2);
-    MoveToEx(dc, cx, cy+2, NULL); LineTo(dc, cx, cy+8);
-    SelectObject(dc, op); SelectObject(dc, ob);
-    DeleteObject(pen); if (filled) DeleteObject(br);
+    draw_glyph(dc, cx, cy, filled ? 0xE840 : 0xE718,
+               filled ? RGB(42,44,48) : RGB(168,172,178));
 }
 static void draw_item_inner(DRAWITEMSTRUCT *di) {
     int row = (int)di->itemID;
@@ -700,7 +700,7 @@ static void draw_item_inner(DRAWITEMSTRUCT *di) {
     RECT card = rc; card.left += 12; card.right -= 12;
     card.top += 3; card.bottom -= 3; /* 6px gap */
     double ht = hovered ? ease_out(g_hover_t) : 0;
-    COLORREF fill = selected ? RGB(224,231,240)
+    COLORREF fill = selected ? RGB(232,233,236)
                     : blend(RGB(242,243,245), RGB(234,236,239), ht);
     round_rect(dc, card, 20, fill, CARD_BORDER); /* r=10 */
     SetTextColor(dc, INK); SelectObject(dc, g_font);
@@ -719,12 +719,7 @@ static void draw_item_inner(DRAWITEMSTRUCT *di) {
     int bx = card.right - 20, by = card.top + 18;
     draw_pin_icon(dc, bx, by, g_items[v].pinned);
     if (g_items[v].pinned || hovered || selected) {
-        int dx = bx, dy = card.bottom - 17;
-        HPEN pen = CreatePen(PS_SOLID, 1, RGB(160,164,170));
-        HGDIOBJ op = SelectObject(dc, pen);
-        MoveToEx(dc, dx - 4, dy - 4, NULL); LineTo(dc, dx + 4, dy + 4);
-        MoveToEx(dc, dx + 4, dy - 4, NULL); LineTo(dc, dx - 4, dy + 4);
-        SelectObject(dc, op); DeleteObject(pen);
+        draw_glyph(dc, bx, card.bottom - 17, 0xE711, RGB(150,154,160));
     }
 }
 static void draw_item(DRAWITEMSTRUCT *di) {
@@ -759,17 +754,14 @@ static void paint_panel(HWND hwnd) {
     SetBkMode(dc, TRANSPARENT);
     SelectObject(dc, g_font_title); SetTextColor(dc, INK);
     RECT tr = {16, 14, rc.right - 16, 46};
-    DrawTextW(dc, L"剪贴板", -1, &tr, DT_SINGLELINE | DT_VCENTER);
+    DrawTextW(dc, L"PurePaste", -1, &tr, DT_SINGLELINE | DT_VCENTER);
     RECT sb = {12, 56, rc.right - 12, 98};
     int focused = (GetFocus() == g_search);
-    round_rect(dc, sb, 16, CARD_BG, focused ? RGB(170,178,190) : CARD_BORDER);
+    round_rect(dc, sb, 16, CARD_BG, focused ? RGB(150,154,160) : CARD_BORDER);
     SelectObject(dc, g_font_icon); SetTextColor(dc, INK2);
     RECT ir = {20, 56, 52, 98};
     DrawTextW(dc, L"\xE721", -1, &ir, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
-    SelectObject(dc, g_font_small); SetTextColor(dc, INK2);
-    RECT fr = {16, rc.bottom - 26, rc.right - 16, rc.bottom - 4};
-    DrawTextW(dc, L"点卡片粘贴 · 点外面关闭 · Ctrl+P 固定 · Delete 删除",
-              -1, &fr, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+
     EndPaint(hwnd, &ps);
 }
 static LRESULT CALLBACK list_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -995,7 +987,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int np = 0;
             for (int i = 0; i < g_count; i++) if (g_items[i].pinned) np++;
             if (np && MessageBoxW(hwnd, L"确定要删除全部固定条目吗？删了找不回来。",
-                    L"Copy++轻量版", MB_YESNO | MB_ICONWARNING) == IDYES) {
+                    L"PurePaste", MB_YESNO | MB_ICONWARNING) == IDYES) {
                 clear_group(1); refresh_list();
             }
             break;
@@ -1008,7 +1000,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case IDM_TAKEOVER:
             g_takeover = !g_takeover;
             reg_set(L"TakeoverWinV", (DWORD)g_takeover);
-            tray_tip(L"Copy++轻量版",
+            tray_tip(L"PurePaste",
                      g_takeover ? L"已接管 Win+V"
                                 : L"已取消接管 Win+V，可用 Ctrl+Shift+V");
             break;
@@ -1020,24 +1012,24 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     L"这个位置关机后就没了，开机自启记了也找不到。\n\n"
                     L"先把这个文件解压/复制到一个固定文件夹，"
                     L"再从那里打开它、勾选开机自启。",
-                    L"Copy++轻量版", MB_OK | MB_ICONWARNING);
+                    L"PurePaste", MB_OK | MB_ICONWARNING);
                 break;
             }
             if (autostart_set(want))
                 MessageBoxW(hwnd,
                     want ? L"开机自启已打开，下次开机它会自动运行。"
                          : L"开机自启已关闭。",
-                    L"Copy++轻量版", MB_OK | MB_ICONINFORMATION);
+                    L"PurePaste", MB_OK | MB_ICONINFORMATION);
             else
                 MessageBoxW(hwnd,
                     L"没设置成功，可能是被杀毒软件拦了。"
                     L"把这个文件加入杀毒软件的信任名单后再试一次。",
-                    L"Copy++轻量版", MB_OK | MB_ICONWARNING);
+                    L"PurePaste", MB_OK | MB_ICONWARNING);
             break;
         }
         case IDM_ABOUT:
             MessageBoxW(hwnd,
-                L"Copy++轻量版 1.3.3\n\n连按两次 Ctrl+C 清理格式只留纯文字。\n"
+                L"PurePaste 2.0.7\n\n连按两次 Ctrl+C 清理格式只留纯文字。\n"
                 L"按 Win+V（或 Ctrl+Shift+V）打开，点一条就粘贴回去。\n"
                 L"最近在上、已固定在下方，同一个列表，实心图钉是已固定。\n"
                 L"点图钉固定/取消，×删除，右上角可清空未固定。点窗口外面关闭不粘贴。\n"
@@ -1045,7 +1037,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 L"Ctrl+P 固定、Delete 删除、Esc 关闭。\n"
                 L"只记录文字；密码管理器标记的内容不记录。\n"
                 L"右键托盘图标可开关接管 Win+V 和开机自启。",
-                L"关于 Copy++轻量版", MB_OK | MB_ICONINFORMATION);
+                L"关于 PurePaste", MB_OK | MB_ICONINFORMATION);
             break;
         case IDM_EXIT: DestroyWindow(hwnd); break;
         }
@@ -1065,8 +1057,15 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show) {
     (void)prev; (void)cmd; (void)show;
     g_inst = inst;
     HANDLE mutex = CreateMutexW(NULL, TRUE, L"CopyPlusPlusLite_SingleInstance");
-    if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) return 0;
-    g_takeover = (int)reg_get(L"TakeoverWinV", 1);
+    if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+        /* upgrade: quit the old instance so new icon/hook take over */
+        HWND old = FindWindowW(L"CopyPlusPlusLiteWnd", NULL);
+        if (old) { DWORD pid = 0; GetWindowThreadProcessId(old, &pid);
+            HANDLE p = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
+            if (p) { TerminateProcess(p, 0); WaitForSingleObject(p, 3000); CloseHandle(p); } }
+        Sleep(300);
+    }
+    g_takeover = 1; reg_set(L"TakeoverWinV", 1); /* 2.0.7 re-enable Win+V */
     { BOOL anim = TRUE;
       if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &anim, 0))
           g_anim_enabled = anim ? 1 : 0; }
@@ -1088,7 +1087,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show) {
     g_font_title = CreateFontW(-20, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0,
                                DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0,
                                L"Microsoft YaHei UI");
-    g_font_icon = CreateFontW(-15, 0, 0, 0, FW_NORMAL, 0, 0, 0,
+    g_font_icon = CreateFontW(-16, 0, 0, 0, FW_NORMAL, 0, 0, 0,
                               DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0,
                               L"Segoe MDL2 Assets");
     WNDCLASSW wc = {0};
@@ -1133,7 +1132,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show) {
         12, 522, 396, 34, g_hwnd, (HMENU)IDC_DEL, inst, NULL);
     g_btn_clear = CreateWindowW(L"BUTTON", L"清空未固定",
         WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        420 - 12 - 96, 108, 96, 28, g_hwnd, (HMENU)IDC_CLEARBTN, inst, NULL);
+        420 - 12 - 96, 16, 96, 28, g_hwnd, (HMENU)IDC_CLEARBTN, inst, NULL);
     SendMessageW(g_search, WM_SETFONT, (WPARAM)g_font, TRUE);
     SendMessageW(g_list, WM_SETFONT, (WPARAM)g_font, TRUE);
     refresh_list();
@@ -1145,14 +1144,14 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show) {
     g_nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     g_nid.uCallbackMessage = WM_TRAYICON;
     g_nid.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
-    lstrcpynW(g_nid.szTip, L"Copy++轻量版：Win+V 历史 · Ctrl+C+C 清理",
+    lstrcpynW(g_nid.szTip, L"PurePaste：Win+V 历史 · Ctrl+C+C 清理",
               ARRAYSIZE(g_nid.szTip));
     Shell_NotifyIconW(NIM_ADD, &g_nid);
     g_hook = SetWindowsHookExW(WH_KEYBOARD_LL, kb_proc, inst, 0);
     g_mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, mouse_proc, inst, 0);
     SetTimer(g_hwnd, TIMER_HOOK, 30000, NULL);
     if (!g_hook)
-        tray_tip(L"Copy++轻量版", L"Win+V 接管没装上，先用 Ctrl+Shift+V 打开");
+        tray_tip(L"PurePaste", L"Win+V 接管没装上，先用 Ctrl+Shift+V 打开");
     MSG m;
     while (GetMessageW(&m, NULL, 0, 0) > 0) {
         if (IsWindowVisible(g_hwnd) && m.message == WM_KEYDOWN) {
